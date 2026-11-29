@@ -20,6 +20,14 @@ const upload = (filename, bytes = pdf) => ({
   encoding: 'base64',
 })
 
+function paddedPdf(size) {
+  const bytes = Buffer.alloc(size, 32)
+  const eof = '%%EOF\n'
+  pdf.copy(bytes, 0, 0, pdf.length - eof.length)
+  bytes.write(eof, size - eof.length)
+  return bytes
+}
+
 async function fixture(t, files) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leanflow-pdf-'))
   const runtime = {
@@ -324,6 +332,30 @@ test('PDF upload and project import retain binary bytes and reject overwrite con
   assert.equal(rejected.status, 403)
 })
 
+test('a single 64 MiB PDF uploads and opens in the project preview', async (t) => {
+  const f = await fixture(t)
+  const filename = 'Large notes.pdf'
+  const size = 64 * 1024 * 1024
+  const bytes = paddedPdf(size)
+  const expectedHash = createHash('sha256').update(bytes).digest('hex')
+  const response = await f.request('/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ files: [upload(filename, bytes)] }),
+  })
+  assert.equal(response.status, 200, await response.clone().text())
+  assert.equal((await response.json()).files[0].hash, expectedHash)
+  const preview = await f.preview(filename)
+  assert.equal(preview.status, 200)
+  assert.equal(preview.headers.get('content-type'), 'application/pdf')
+  const received = Buffer.from(await preview.arrayBuffer())
+  assert.equal(received.length, size)
+  assert.equal(
+    createHash('sha256').update(received).digest('hex'),
+    expectedHash,
+  )
+})
+
 test('upload validation admits only bounded canonical PDF base64 alongside UTF-8 source', () => {
   const validated = uploadedFiles(
     [{ path: 'README.md', content: '# Project\n' }, upload('proof.pdf')],
@@ -343,28 +375,20 @@ test('upload validation admits only bounded canonical PDF base64 alongside UTF-8
     assert.throws(() => uploadedFiles([file], validateWorkspaceFilePath), {
       status: 415,
     })
-  const maximum = Buffer.alloc(MAX_PDF_FILE_BYTES, 32)
-  pdf.copy(maximum)
-  maximum.write('%%EOF\n', maximum.length - 6)
-  const maxPdf = upload('maximum.pdf', maximum)
-  assert.equal(
-    uploadedFiles([maxPdf], validateWorkspaceFilePath)[0].content.length,
-    MAX_PDF_FILE_BYTES,
-  )
-  const tooLarge = Buffer.concat([maximum, Buffer.from('\n')])
+  const maximum = 64 * 1024 * 1024
   assert.throws(
     () =>
-      uploadedFiles([upload('large.pdf', tooLarge)], validateWorkspaceFilePath),
-    { status: 413 },
+      uploadedFiles(
+        [upload('large.pdf', paddedPdf(maximum + 1))],
+        validateWorkspaceFilePath,
+      ),
+    { status: 413, message: /64 MiB/ },
   )
   assert.throws(
     () =>
       uploadedFiles(
         [
-          ...Array.from({ length: 4 }, (_, index) => ({
-            ...maxPdf,
-            path: `${index}.pdf`,
-          })),
+          upload('maximum.pdf', paddedPdf(maximum)),
           { path: 'README.md', content: 'x' },
         ],
         validateWorkspaceFilePath,

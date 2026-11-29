@@ -100,7 +100,7 @@ Choose a Markdown file such as `README.md` in **Files**. The editor highlights h
 
 Formatted previews support documents up to 512 KiB. Larger Markdown files stay available in the editor.
 
-Choose a `.pdf` file to open a read-only PDF viewer. Use **Download PDF** or **Open PDF in new tab** if your browser cannot display it inline. Choose **Reload PDF** after changing a document through the terminal. PDFs can be uploaded alongside source files, up to 16 MiB per PDF and 64 MiB total per upload. PDF viewing does not compile LaTeX or attach PDF contents to Lemex chats.
+Choose a `.pdf` file to open a read-only PDF viewer. Use **Download PDF** or **Open PDF in new tab** if your browser cannot display it inline. Choose **Reload PDF** after changing a document through the terminal. You can upload a single PDF up to 64 MiB. When uploading a PDF with other files, the combined limit is 64 MiB. PDF viewing does not compile LaTeX or attach PDF contents to Lemex chats.
 
 Choose a PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, or SVG file in **Files** to view it. **Actual size** and **Fit image** control its display; **Download image** saves the original. Raster previews support files up to 16 MiB, with a bound on decoded image size. SVG previews support up to 2 MiB. Choose **Edit SVG** to edit its source, then **Preview SVG** to save and view your changes.
 

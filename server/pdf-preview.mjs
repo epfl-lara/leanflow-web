@@ -1,17 +1,15 @@
 import path from 'node:path'
 import { MAX_PDF_FILE_BYTES, isPdfFile } from '../shared/file-previews.mjs'
 
+export const pdfSizeError = `PDF files must be at most ${MAX_PDF_FILE_BYTES / (1024 * 1024)} MiB. Reduce the PDF and upload it again.`
+
 const fail = (message, status = 415) => {
   throw Object.assign(new Error(message), { status })
 }
 
 export function validatePdfBytes(filename, content) {
   if (!isPdfFile(filename)) fail('Choose a .pdf file to preview.')
-  if (content.length > MAX_PDF_FILE_BYTES)
-    fail(
-      'PDF files must be at most 16 MiB. Reduce the PDF and upload it again.',
-      413,
-    )
+  if (content.length > MAX_PDF_FILE_BYTES) fail(pdfSizeError, 413)
   // Parsing and rendering happen in the reader. Reject obvious mismatches and
   // incomplete uploads here without interpreting document actions or links.
   if (
@@ -30,10 +28,7 @@ export function decodePdfUpload(filename, content) {
   if (!isPdfFile(filename))
     fail('Only .pdf files can be uploaded as binary data.')
   if (content.length > Math.ceil(MAX_PDF_FILE_BYTES / 3) * 4)
-    fail(
-      'PDF files must be at most 16 MiB. Reduce the PDF and upload it again.',
-      413,
-    )
+    fail(pdfSizeError, 413)
   // Buffer.from accepts malformed and noncanonical base64, so validate before
   // decoding and compare its canonical representation afterwards.
   if (content.length % 4 || /[^A-Za-z0-9+/=]/.test(content))

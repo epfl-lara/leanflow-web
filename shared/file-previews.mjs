@@ -1,4 +1,6 @@
-export const MAX_PDF_FILE_BYTES = 16 * 1024 * 1024
+import { MAX_SOURCE_UPLOAD_BYTES } from './source-limits.mjs'
+
+export const MAX_PDF_FILE_BYTES = MAX_SOURCE_UPLOAD_BYTES
 
 export function isPdfFile(filename) {
   return typeof filename === 'string' && /\.pdf$/i.test(filename)

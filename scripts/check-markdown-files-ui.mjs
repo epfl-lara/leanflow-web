@@ -976,6 +976,12 @@ try {
   await page.getByRole('button', { name: 'Upload', exact: true }).click()
   const upload = page.getByRole('dialog', { name: 'Add local files' })
   const uploadText = 'Text stays UTF-8: café and α.\n'
+  const startxref = pdf.lastIndexOf('startxref')
+  const uploadPdf = Buffer.concat([
+    pdf.subarray(0, startxref),
+    Buffer.alloc(17 * 1024 * 1024 - pdf.length, 32),
+    pdf.subarray(startxref),
+  ])
   await upload
     .getByLabel('Upload source files', { exact: true })
     .setInputFiles([
@@ -984,7 +990,7 @@ try {
         mimeType: 'text/markdown',
         buffer: Buffer.from(uploadText),
       },
-      { name: 'Uploaded.PDF', mimeType: 'application/pdf', buffer: pdf },
+      { name: 'Uploaded.PDF', mimeType: 'application/pdf', buffer: uploadPdf },
     ])
   await upload.getByText('2 files ready', { exact: true }).waitFor()
   await upload.getByRole('button', { name: 'Add files', exact: true }).click()
@@ -1001,13 +1007,13 @@ try {
     (file) => file.path === 'Uploaded.PDF',
   )
   assert.equal(uploadedPdf.encoding, 'base64')
-  assert.deepEqual(Buffer.from(uploadedPdf.content, 'base64'), pdf)
+  assert.deepEqual(Buffer.from(uploadedPdf.content, 'base64'), uploadPdf)
   assert.equal(
     state.files[projectId]['Main.lean'],
     'example : True := by trivial\n',
   )
   report.checks.push(
-    'Mixed Markdown/PDF uploads preserve UTF-8 text and binary PDF bytes while keeping the existing project sources',
+    'Mixed Markdown/PDF uploads preserve UTF-8 text and a 17 MiB PDF while keeping the existing project sources',
   )
 
   const followups = []
@@ -1104,7 +1110,9 @@ try {
   report.fileReads = fileReads
   report.remoteRequests = remoteRequests
   report.pdfRequests = pdfRequests
-  report.uploads = uploads
+  report.uploads = uploads.map(({ files }) => ({
+    files: files.map(({ path, encoding }) => ({ path, encoding })),
+  }))
   releaseDelayed()
   await fs.writeFile(
     path.join(output, 'result.json'),

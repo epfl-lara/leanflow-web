@@ -21,6 +21,7 @@ export interface UploadFile {
 const excluded =
   /^(?:\.git|\.lake|node_modules|\.lemex|\.codex|\.ssh|\.aws|\.azure|\.config|\.netrc|\.npmrc|\.pypirc|__MACOSX|\.DS_Store|\.env(?:\..*)?|credentials(?:\.json)?|auth\.json|settings\.local\.json|.*\.(?:pem|key|p12|pfx))$/i
 const uploadLimitMiB = MAX_SOURCE_UPLOAD_BYTES / (1024 * 1024)
+const pdfLimitMiB = MAX_PDF_FILE_BYTES / (1024 * 1024)
 
 export async function readSourceFiles(files: { file: File; path: string }[]) {
   const usable = files.filter(
@@ -224,10 +225,10 @@ export function UploadFiles({
           }}
         />
         <p>
-          UTF-8 sources, including SVG and HTML, can be up to 8 MiB each. PDFs
-          and PNG, JPEG, GIF, WebP, AVIF, BMP, or ICO images can be up to 16 MiB
-          each. Upload up to {uploadLimitMiB} MiB total. Git metadata, build
-          caches, and private settings stay on your computer.
+          Upload up to {uploadLimitMiB} MiB total. Each PDF can be up to{' '}
+          {pdfLimitMiB} MiB, supported images up to 16 MiB, and UTF-8 sources up
+          to 8 MiB. Git metadata, build caches, and private settings stay on
+          your computer.
         </p>
       </div>
       {!!files.length && (

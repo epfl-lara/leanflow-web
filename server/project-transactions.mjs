@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { removeDisposableTree } from './temporary-workspaces.mjs'
+import { isPdfFile, MAX_PDF_FILE_BYTES } from '../shared/file-previews.mjs'
 import {
   MAX_PROJECT_FILES,
   MAX_SOURCE_UPLOAD_BYTES,
@@ -144,9 +145,11 @@ async function targetState(
   }
   try {
     const before = await handle.stat()
+    // A validated PDF upload can have a larger new file than a backup.
+    const byteLimit = Math.max(MAX_BYTES, change.afterSize ?? 0)
     if (
       !before.isFile() ||
-      before.size > MAX_BYTES ||
+      before.size > byteLimit ||
       (size !== null && before.size !== size)
     )
       throw new Error('Transaction target is not a bounded regular file.')
@@ -179,7 +182,7 @@ async function targetState(
     let bytes = 0
     for await (const chunk of handle.createReadStream({ autoClose: false })) {
       bytes += chunk.length
-      if (bytes > MAX_BYTES)
+      if (bytes > byteLimit)
         throw new Error('Transaction target grew too large.')
       hash.update(chunk)
     }
@@ -280,10 +283,16 @@ export class ProjectTransactions {
           throw new Error('Unexpected inline original transaction bytes.')
         for (const side of ['before', 'after']) {
           const size = change[`${side}Size`]
+          const byteLimit =
+            side === 'after' &&
+            change.beforeHash === null &&
+            isPdfFile(change.path)
+              ? MAX_PDF_FILE_BYTES
+              : MAX_BYTES
           if (
             (change[`${side}Hash`] === null && size !== null) ||
             (change[`${side}Hash`] !== null &&
-              (!Number.isSafeInteger(size) || size < 0 || size > MAX_BYTES))
+              (!Number.isSafeInteger(size) || size < 0 || size > byteLimit))
           )
             throw new Error('Invalid transaction byte count.')
         }

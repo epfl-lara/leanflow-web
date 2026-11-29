@@ -115,7 +115,7 @@ import {
   prepareReferenceUpdates,
   applyReferenceUpdates,
 } from './workspace-reference-scan.mjs'
-import { validatePdfBytes } from './pdf-preview.mjs'
+import { pdfSizeError, validatePdfBytes } from './pdf-preview.mjs'
 import {
   makePaperLink,
   mergePaperLinkChanges,
@@ -5038,8 +5038,7 @@ export class WorkspaceStore {
       {
         byteLimit: MAX_PDF_FILE_BYTES,
         signal,
-        tooLargeMessage:
-          'PDF files must be at most 16 MiB. Reduce the PDF and upload it again.',
+        tooLargeMessage: pdfSizeError,
       },
     )
     return { content: validatePdfBytes(relative, content), path: relative }
@@ -6700,7 +6699,12 @@ export class WorkspaceStore {
         readPdf: async (filename) => {
           const { content } = await workspaceFileBytes(
             await guarded(manifest.root, filename, { write: true }),
-            { byteLimit: MAX_PDF_FILE_BYTES, signal, requireUnchanged: true },
+            {
+              byteLimit: MAX_PDF_FILE_BYTES,
+              signal,
+              requireUnchanged: true,
+              tooLargeMessage: pdfSizeError,
+            },
           )
           return { content: validatePdfBytes(filename, content) }
         },

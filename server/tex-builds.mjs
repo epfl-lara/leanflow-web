@@ -4,7 +4,6 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { TERMINAL } from './events.mjs'
 import { validatePdfBytes } from './pdf-preview.mjs'
-import { MAX_PDF_FILE_BYTES } from '../shared/file-previews.mjs'
 import { isTexFile, safeTexPath, TEX_ENGINES } from '../shared/tex.mjs'
 import {
   TEX_SYNCTEX_MAX_BYTES,
@@ -16,6 +15,8 @@ const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status })
 }
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
+// Match the TeX worker's generated artifact limit.
+const MAX_TEX_PDF_BYTES = 16 * 1024 * 1024
 const unavailable =
   'LaTeX compilation is unavailable. Ask the administrator to build and configure the TeX worker image.'
 
@@ -635,7 +636,7 @@ export class TexBuildManager {
               : 'LaTeX compilation failed. Fix the reported errors and compile again.',
           })
         } else {
-          const pdf = await artifact(output, 'document.pdf', MAX_PDF_FILE_BYTES)
+          const pdf = await artifact(output, 'document.pdf', MAX_TEX_PDF_BYTES)
           validatePdfBytes('document.pdf', pdf)
           const documentText = await artifact(
             output,
@@ -779,7 +780,7 @@ export class TexBuildManager {
     const content = await artifact(
       path.join(this.#directory(id), 'output'),
       'document.pdf',
-      MAX_PDF_FILE_BYTES,
+      MAX_TEX_PDF_BYTES,
     )
     validatePdfBytes('document.pdf', content)
     if (hash(content) !== job.pdfRevision)
