@@ -881,14 +881,17 @@ test('HTTP project creation and uploads accept source bodies over 3 MiB while re
   const tooLarge = await f.request('/api/projects', {
     method: 'POST',
     body: {
-      files: Array.from({ length: 17 }, (_, index) => ({
-        path: `Source${index}.lean`,
-        content: 'x'.repeat(2_000_000),
-      })),
+      files: [
+        ...Array.from({ length: 8 }, (_, index) => ({
+          path: `Source${index}.lean`,
+          content: 'x'.repeat(8 * 1024 * 1024),
+        })),
+        { path: 'Extra.lean', content: 'x' },
+      ],
     },
   })
   assert.equal(tooLarge.status, 413)
-  assert.match((await tooLarge.json()).error, /32 MiB/)
+  assert.match((await tooLarge.json()).error, /64 MiB/)
   const ordinary = await f.request('/api/settings', {
     method: 'PUT',
     body: { extraInstructions: large + large },

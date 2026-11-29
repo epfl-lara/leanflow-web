@@ -4,7 +4,10 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { removeDisposableTree } from './temporary-workspaces.mjs'
-import { MAX_PROJECT_FILES } from '../shared/source-limits.mjs'
+import {
+  MAX_PROJECT_FILES,
+  MAX_SOURCE_UPLOAD_BYTES,
+} from '../shared/source-limits.mjs'
 
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_CHANGES = MAX_PROJECT_FILES
@@ -244,6 +247,7 @@ export class ProjectTransactions {
       throw new Error('Invalid transaction identity or version.')
     let bytes = 0,
       afterBytes = 0,
+      createsOnly = true,
       index = 0
     const seen = new Set()
     for (const change of intent.changes) {
@@ -285,7 +289,10 @@ export class ProjectTransactions {
         }
         bytes += change.beforeSize ?? 0
         afterBytes += change.afterSize ?? 0
-        if (bytes > MAX_BYTES || afterBytes > MAX_BYTES)
+        createsOnly &&= change.beforeHash === null
+        // An upload only adds files, so rolling it back needs no originals.
+        const afterLimit = createsOnly ? MAX_SOURCE_UPLOAD_BYTES : MAX_BYTES
+        if (bytes > MAX_BYTES || afterBytes > afterLimit)
           throw new Error('Transaction source bytes exceed the recovery limit.')
       } else if (change.before === null) {
         if (change.beforeHash !== null)

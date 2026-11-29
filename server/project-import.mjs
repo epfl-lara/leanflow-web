@@ -231,7 +231,7 @@ export function uploadedFiles(input, validatePath) {
       bytes += size
       if (bytes > MAX_SOURCE_UPLOAD_BYTES)
         fail(
-          'The upload exceeds 32 MiB of project files. Import the Git repository or upload fewer files.',
+          `The upload exceeds ${MAX_SOURCE_UPLOAD_BYTES / (1024 * 1024)} MiB of project files. Import the Git repository or upload fewer files.`,
           413,
         )
       seen.add(name)

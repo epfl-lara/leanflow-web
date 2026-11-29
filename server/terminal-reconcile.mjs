@@ -10,7 +10,7 @@ import {
 import { isBinaryAssetFile } from '../shared/file-previews.mjs'
 import {
   MAX_PROJECT_FILES,
-  MAX_SOURCE_UPLOAD_BYTES,
+  MAX_SOURCE_BATCH_BYTES,
   sourceFileByteLimit,
 } from '../shared/source-limits.mjs'
 
@@ -323,18 +323,18 @@ async function fileState(root, filename, openParent) {
       throw conflict(filename)
     const before = await handle.stat()
     if (before.isDirectory()) return { directory: true }
-    if (!before.isFile() || before.size > MAX_SOURCE_UPLOAD_BYTES)
+    if (!before.isFile() || before.size > MAX_SOURCE_BATCH_BYTES)
       throw conflict(filename)
     const chunks = []
     let size = 0
     while (true) {
       const chunk = Buffer.allocUnsafe(
-        Math.min(64 * 1024, MAX_SOURCE_UPLOAD_BYTES + 1 - size),
+        Math.min(64 * 1024, MAX_SOURCE_BATCH_BYTES + 1 - size),
       )
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
       if (!bytesRead) break
       size += bytesRead
-      if (size > MAX_SOURCE_UPLOAD_BYTES) throw conflict(filename)
+      if (size > MAX_SOURCE_BATCH_BYTES) throw conflict(filename)
       chunks.push(chunk.subarray(0, bytesRead))
     }
     const after = await handle.stat()
@@ -710,7 +710,7 @@ async function checkBackups(state, context) {
         name: path.posix.basename(backup.filename),
         hash: backup.hash,
       })),
-      MAX_SOURCE_UPLOAD_BYTES,
+      MAX_SOURCE_BATCH_BYTES,
     )
     for (const backup of state.backups)
       if (result[path.posix.basename(backup.filename)] === 'removed')
@@ -753,7 +753,7 @@ async function replacePrivate(state, filename, before, after, context) {
   const { manifest, container, openParent, authorize } = context
   if (
     state.backups.length >= 1000 ||
-    state.backupBytes + (before?.size || 0) > MAX_SOURCE_UPLOAD_BYTES
+    state.backupBytes + (before?.size || 0) > MAX_SOURCE_BATCH_BYTES
   )
     throw Object.assign(
       new Error(
@@ -883,7 +883,7 @@ export async function reconcileTerminal(context) {
     (total, change) => total + changedTextBytes(change),
     0,
   )
-  if (acceptedBytes > MAX_SOURCE_UPLOAD_BYTES * 2) throw pullCapacity()
+  if (acceptedBytes > MAX_SOURCE_BATCH_BYTES * 2) throw pullCapacity()
   if (!state.pendingEvents.length) {
     // Between saves there is no shared namespace to replay. Keep the backup
     // and private-file checks above without rebuilding and hashing the manifest.
@@ -946,7 +946,7 @@ export async function reconcileTerminal(context) {
       acceptedBytes -
       (accepted.has(filename) ? changedTextBytes(accepted.get(filename)) : 0) +
       (next ? changedTextBytes(next) : 0)
-    if (bytes > MAX_SOURCE_UPLOAD_BYTES * 2) throw pullCapacity()
+    if (bytes > MAX_SOURCE_BATCH_BYTES * 2) throw pullCapacity()
     acceptedBytes = bytes
     if (identityChanged) state.identityPaths.add(filename)
     if (next) accepted.set(filename, next)

@@ -346,11 +346,9 @@ test('upload validation admits only bounded canonical PDF base64 alongside UTF-8
   const maximum = Buffer.alloc(MAX_PDF_FILE_BYTES, 32)
   pdf.copy(maximum)
   maximum.write('%%EOF\n', maximum.length - 6)
+  const maxPdf = upload('maximum.pdf', maximum)
   assert.equal(
-    uploadedFiles(
-      [upload('maximum.pdf', maximum)],
-      validateWorkspaceFilePath,
-    )[0].content.length,
+    uploadedFiles([maxPdf], validateWorkspaceFilePath)[0].content.length,
     MAX_PDF_FILE_BYTES,
   )
   const tooLarge = Buffer.concat([maximum, Buffer.from('\n')])
@@ -363,8 +361,10 @@ test('upload validation admits only bounded canonical PDF base64 alongside UTF-8
     () =>
       uploadedFiles(
         [
-          upload('a.pdf', maximum),
-          upload('b.pdf', maximum),
+          ...Array.from({ length: 4 }, (_, index) => ({
+            ...maxPdf,
+            path: `${index}.pdf`,
+          })),
           { path: 'README.md', content: 'x' },
         ],
         validateWorkspaceFilePath,

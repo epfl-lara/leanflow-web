@@ -6,7 +6,7 @@ import { LspFrames, frame, validateClientUris } from '../rpc.mjs'
 import {
   sourceFileByteLimit,
   MAX_SOURCE_JSON_BYTES,
-  MAX_SOURCE_UPLOAD_BYTES,
+  MAX_SOURCE_BATCH_BYTES,
   MAX_SOURCE_FILE_BYTES,
 } from '../../shared/source-limits.mjs'
 import { PROJECT_CONFIGURATION_FILES } from '../../shared/project-configuration.mjs'
@@ -21,7 +21,7 @@ import {
 // Reserve growth of existing source files and one temporary atomic save inside
 // the session's grant. A larger import or bulk edit gets a fresh snapshot.
 export const repositorySaveReserve =
-  MAX_SOURCE_UPLOAD_BYTES + MAX_SOURCE_FILE_BYTES
+  MAX_SOURCE_BATCH_BYTES + MAX_SOURCE_FILE_BYTES
 
 export function editableRepositoryModule(filename) {
   if (
@@ -238,7 +238,7 @@ export class WorkerEditor {
             )
           const growth =
             (this.sourceGrowth || 0) + content.length - current.size
-          if (this.repositoryModules && growth > MAX_SOURCE_UPLOAD_BYTES)
+          if (this.repositoryModules && growth > MAX_SOURCE_BATCH_BYTES)
             throw clusterError(
               'Reopen the editor to capture the larger project.',
               'editor_source_changed',

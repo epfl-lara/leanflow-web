@@ -95,7 +95,7 @@ import {
 
 import {
   sourceFileByteLimit,
-  MAX_SOURCE_UPLOAD_BYTES,
+  MAX_SOURCE_BATCH_BYTES,
   MAX_PROJECT_FILES,
 } from '../shared/source-limits.mjs'
 import {
@@ -7520,7 +7520,7 @@ export class WorkspaceStore {
       )
         fail('Every saved file requires its content and original hash.')
       bytes += Buffer.byteLength(file.content)
-      if (bytes > MAX_SOURCE_UPLOAD_BYTES)
+      if (bytes > MAX_SOURCE_BATCH_BYTES)
         fail('Saved files must total at most 32 MiB.', 413)
       return {
         path: relativeFile(file.path, { write: true }),

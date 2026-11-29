@@ -20,9 +20,9 @@ server {
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     location / {
-        # 32 MiB decoded source plus worst-case JSON escaping and path overhead.
+        # 64 MiB decoded project files plus worst-case JSON escaping and path overhead.
         # The app enforces smaller per-file and authenticated upload limits.
-        client_max_body_size 208m;
+        client_max_body_size 400m;
         proxy_request_buffering off;
         proxy_buffering off;
         proxy_pass http://127.0.0.1:8090;

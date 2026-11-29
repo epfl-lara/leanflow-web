@@ -1,6 +1,6 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import {
-  MAX_SOURCE_UPLOAD_BYTES,
+  MAX_SOURCE_BATCH_BYTES,
   sourceFileByteLimit,
 } from '../shared/source-limits.mjs'
 import {
@@ -39,7 +39,7 @@ export async function prepareReferenceUpdates({
   let skippedFiles = 0
   for (const file of files) {
     if (!isReferenceFile(file.path) || isProtected(file.path)) continue
-    if (signal?.aborted || scannedBytes + file.size > MAX_SOURCE_UPLOAD_BYTES) {
+    if (signal?.aborted || scannedBytes + file.size > MAX_SOURCE_BATCH_BYTES) {
       skippedFiles++
       continue
     }
@@ -54,7 +54,7 @@ export async function prepareReferenceUpdates({
       continue
     }
     scannedBytes += Buffer.byteLength(source.content) - file.size
-    if (signal?.aborted || scannedBytes > MAX_SOURCE_UPLOAD_BYTES) {
+    if (signal?.aborted || scannedBytes > MAX_SOURCE_BATCH_BYTES) {
       skippedFiles++
       continue
     }
@@ -77,7 +77,7 @@ export async function prepareReferenceUpdates({
         Buffer.byteLength(result.content),
       )
       if (
-        changedBytes + size > MAX_SOURCE_UPLOAD_BYTES ||
+        changedBytes + size > MAX_SOURCE_BATCH_BYTES ||
         Buffer.byteLength(result.content) > sourceFileByteLimit(file.path) ||
         updates.length >= 1000
       ) {

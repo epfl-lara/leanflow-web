@@ -75,6 +75,7 @@ import {
   finishSourceRequest,
 } from './source-request-admission.mjs'
 import {
+  MAX_BATCH_JSON_BYTES,
   MAX_SOURCE_JSON_BYTES,
   SMALL_SOURCE_JSON_BYTES,
   MAX_UPLOAD_JSON_BYTES,
@@ -646,9 +647,12 @@ export async function createStudio({
       requireBrowserSessionBinding(req, expectedUser)
     next()
   })
-  const ordinaryJson = express.json({ limit: SMALL_SOURCE_JSON_BYTES }),
-    sourceJson = express.json({ limit: MAX_SOURCE_JSON_BYTES }),
-    uploadJson = express.json({ limit: MAX_UPLOAD_JSON_BYTES })
+  const ordinaryJson = express.json({ limit: SMALL_SOURCE_JSON_BYTES })
+  const sourceParsers = {
+    source: express.json({ limit: MAX_SOURCE_JSON_BYTES }),
+    batch: express.json({ limit: MAX_BATCH_JSON_BYTES }),
+    upload: express.json({ limit: MAX_UPLOAD_JSON_BYTES }),
+  }
   app.use(
     sourceRequestAdmission({
       bulk: capacity.sourceRequests ?? 2,
@@ -661,11 +665,7 @@ export async function createStudio({
     if (isPublicAuthRequest(req)) return next()
     const kind = sourceBodyKind(req)
     const parser =
-      !kind || isSmallSourceBody(req)
-        ? ordinaryJson
-        : kind === 'upload' || kind === 'batch'
-          ? uploadJson
-          : sourceJson
+      !kind || isSmallSourceBody(req) ? ordinaryJson : sourceParsers[kind]
     parser(req, res, next)
   })
   app.get('/health', (_req, res) =>

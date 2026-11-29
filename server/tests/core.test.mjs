@@ -2031,50 +2031,64 @@ test('large Lean sources open and save over HTTP while stale hashes and oversize
   assert.match((await unreadable.json()).error, /8 MiB/)
 })
 
-test('folder imports accept more than 20 MiB and retain the bounded 32 MiB source total', async (t) => {
+test('folder imports and project uploads accept 64 MiB and reject a byte more', async (t) => {
   const f = await fixture(t)
-  const large = '-- ' + 'a'.repeat(5_400_000) + '\n'
-  const files = [
+  const large = 'a'.repeat(8 * 1024 * 1024)
+  const configuration = [
     { path: 'lean-toolchain', content: TOOLCHAIN + '\n' },
     { path: 'lakefile.toml', content: 'name = "large-import"\n' },
-    ...Array.from({ length: 4 }, (_, index) => ({
-      path: `Large${index}.lean`,
-      content: large,
-    })),
   ]
-  const created = await f.request('/api/projects', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ files, autoRepair: false }),
+  const sourceFiles = (prefix, remaining = large) =>
+    Array.from({ length: 8 }, (_, index) => ({
+      path: `${prefix}${index}.lean`,
+      content: index === 7 ? remaining : large,
+    }))
+  const post = (url, body) =>
+    f.request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  const configBytes = configuration.reduce(
+    (sum, file) => sum + Buffer.byteLength(file.content),
+    0,
+  )
+  const imported = sourceFiles('Large', large.slice(configBytes))
+  const created = await post('/api/projects', {
+    files: [...configuration, ...imported],
+    autoRepair: false,
   })
   assert.equal(created.status, 201, await created.clone().text())
   const project = await created.json()
   await f.workspaces.jobs.get(project.id)
   assert.equal(f.workspaces.get(project.id, 'owner').status, 'ready')
-  for (let index = 0; index < 4; index++)
+  for (const file of imported)
     assert.equal(
-      (await f.workspaces.readFile(project.id, 'owner', `Large${index}.lean`))
-        .hash,
-      hash(large),
+      (await f.workspaces.readFile(project.id, 'owner', file.path)).hash,
+      hash(file.content),
     )
-  const overTotal = await f.request(`/api/projects/${f.project.id}/upload`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      files: Array.from({ length: 5 }, (_, index) => ({
-        path: `Added${index}.lean`,
-        content: 'a'.repeat(7_000_000),
-      })),
-    }),
+  const files = sourceFiles('Added')
+  const endpoint = `/api/projects/${f.project.id}/upload`
+  const overTotal = await post(endpoint, {
+    files: [...files, { path: 'OneMore.lean', content: 'a' }],
   })
   assert.equal(overTotal.status, 413)
-  assert.match((await overTotal.json()).error, /32 MiB/)
+  assert.match((await overTotal.json()).error, /64 MiB/)
   assert.equal(
     (await f.workspaces.files(f.project.id, 'owner')).some((file) =>
       file.path.startsWith('Added'),
     ),
     false,
   )
+  const uploaded = await post(endpoint, { files })
+  assert.equal(uploaded.status, 200, await uploaded.clone().text())
+  assert.equal((await uploaded.json()).applied, files.length)
+  const largeHash = hash(large)
+  for (const file of files)
+    assert.equal(
+      (await f.workspaces.readFile(f.project.id, 'owner', file.path)).hash,
+      largeHash,
+    )
 })
 
 test('Lean WebSocket relays large escaped source and rejects oversized decoded updates before reaching its worker', async (t) => {

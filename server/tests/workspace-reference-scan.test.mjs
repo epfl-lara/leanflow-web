@@ -5,7 +5,7 @@ import {
   prepareReferenceUpdates,
   applyReferenceUpdates,
 } from '../workspace-reference-scan.mjs'
-import { MAX_SOURCE_UPLOAD_BYTES } from '../../shared/source-limits.mjs'
+import { MAX_SOURCE_BATCH_BYTES } from '../../shared/source-limits.mjs'
 
 const hash = (content) => createHash('sha256').update(content).digest('hex')
 
@@ -16,7 +16,7 @@ test('an oversized reference file is skipped without blocking other reference up
     from: 'diagram.svg',
     to: 'figures/diagram.svg',
     files: [
-      { path: 'Large.lean', size: MAX_SOURCE_UPLOAD_BYTES + 1 },
+      { path: 'Large.lean', size: MAX_SOURCE_BATCH_BYTES + 1 },
       { path: 'README.md', size: Buffer.byteLength(content) },
       { path: 'diagram.svg', size: 6 },
     ],
