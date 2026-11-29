@@ -11,17 +11,18 @@ export function RenameWorkspaceDialog({
   onClose: () => void
   onRenamed: (project: Project) => void
 }) {
+  const playground = project.kind === 'single-file'
   const [name, setName] = useState(project.name)
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => {
     input.current?.focus()
     input.current?.setSelectionRange(
       0,
-      project.name.endsWith('.lean')
+      playground && project.name.endsWith('.lean')
         ? project.name.length - 5
         : project.name.length,
     )
-  }, [project.name])
+  }, [playground, project.name])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event: FormEvent) {
@@ -41,17 +42,19 @@ export function RenameWorkspaceDialog({
   }
   return (
     <Dialog
-      title="Rename playground"
-      subtitle="Choose a name that helps you find this proof."
+      title={playground ? 'Rename playground' : 'Rename project'}
+      subtitle={
+        playground ? 'Choose a name that helps you find this proof.' : undefined
+      }
       onClose={onClose}
       busy={busy}
     >
       <form onSubmit={submit}>
-        <label className="field-label" htmlFor="playground-name">
+        <label className="field-label" htmlFor="workspace-name">
           Name
         </label>
         <input
-          id="playground-name"
+          id="workspace-name"
           ref={input}
           value={name}
           onChange={(event) => setName(event.target.value)}

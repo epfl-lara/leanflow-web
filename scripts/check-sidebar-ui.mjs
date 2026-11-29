@@ -27,13 +27,25 @@ try {
       models: [],
       runtime: { ready: true },
     },
-    projects: [{ id: projectId, name: 'Sidebar project', status: 'ready' }],
-    files: { [projectId]: { 'Main.lean': 'example : True := by trivial\n' } },
+    projects: [
+      { id: projectId, name: 'Sidebar project', status: 'ready' },
+      {
+        id: 'shared-project',
+        name: 'Shared project',
+        status: 'ready',
+        accessRole: 'editor',
+      },
+    ],
+    files: {
+      [projectId]: { 'Main.lean': 'example : True := by trivial\n' },
+      'shared-project': { 'Main.lean': 'example : True := by trivial\n' },
+    },
     chats: [{ id: 'sidebar-chat', projectId, title: 'Sidebar fixture' }],
     runs: [],
   })
-  const { page, report } = fixture
+  const { page, report, state } = fixture
   const creations = []
+  const renames = []
   await page.route('**/api/playground', (route) =>
     route.fulfill({ json: { state: 'ready' } }),
   )
@@ -44,6 +56,19 @@ try {
       status: 503,
       json: { error: 'Fixture creation received.' },
     })
+  })
+  await page.route(`**/api/projects/${projectId}/rename`, (route) => {
+    assert.equal(route.request().method(), 'POST')
+    const { name } = route.request().postDataJSON()
+    renames.push(name)
+    if (name === 'Already used')
+      return route.fulfill({
+        status: 409,
+        json: { error: 'A workspace already uses that name.' },
+      })
+    const project = state.projects.find((item) => item.id === projectId)
+    project.name = name
+    return route.fulfill({ json: project })
   })
   await page.route('**/api/projects/*/git', (route) =>
     route.fulfill({
@@ -61,6 +86,50 @@ try {
   const sections = page.locator('.workspace-lists')
   const playgrounds = sections.locator('[aria-label="Playgrounds"]')
   const projects = sections.locator('[aria-label="Projects"]')
+  const renameItem = page.getByRole('menuitem', {
+    name: 'Rename project',
+    exact: true,
+  })
+  const actions = (name) =>
+    page.getByRole('button', {
+      name: `Actions for project ${name}`,
+      exact: true,
+    })
+  async function openActions(name) {
+    const button = actions(name)
+    await projects.locator('.project-row').filter({ has: button }).hover()
+    await button.click()
+  }
+  await openActions('Shared project')
+  await page.getByRole('menu').waitFor()
+  assert.equal(await renameItem.count(), 0)
+  await page.keyboard.press('Escape')
+  await openActions('Sidebar project')
+  await renameItem.click()
+  const renameDialog = page.getByRole('dialog', {
+    name: 'Rename project',
+    exact: true,
+  })
+  const nameInput = renameDialog.getByLabel('Name', { exact: true })
+  await nameInput.waitFor()
+  assert.equal(await nameInput.inputValue(), 'Sidebar project')
+  await nameInput.fill('Already used')
+  await nameInput.press('Enter')
+  await renameDialog.getByRole('alert').waitFor()
+  assert.equal(await nameInput.inputValue(), 'Already used')
+  await nameInput.fill('  Renamed project  ')
+  await nameInput.press('Enter')
+  await renameDialog.waitFor({ state: 'hidden' })
+  await actions('Renamed project').waitFor()
+  const title = page.locator('.workspace-title strong')
+  assert.equal(await title.innerText(), 'Renamed project')
+  assert.deepEqual(renames, ['Already used', 'Renamed project'])
+  await fixture.ready()
+  assert.equal(await title.innerText(), 'Renamed project')
+  report.checks.push(
+    'Admins can rename projects from the three-dot menu, retry after a name conflict and see the saved name after reload.',
+  )
+
   const createProject = projects.getByRole('button', {
     name: 'Import or create project',
     exact: true,

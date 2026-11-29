@@ -4998,10 +4998,19 @@ export function Studio() {
           onClose={() => setRenameTarget(null)}
           onRenamed={(updated) => {
             setProjects((previous) =>
-              previous.map((item) => (item.id === updated.id ? updated : item)),
+              previous.map((item) =>
+                item.id === updated.id ? { ...item, name: updated.name } : item,
+              ),
             )
             setRenameTarget(null)
-            setNotice('Playground renamed')
+            setNotice(
+              updated.kind === 'single-file'
+                ? 'Playground renamed'
+                : 'Project renamed',
+            )
+            void loadProjects().catch(() => {
+              // The server has already saved and returned the new name.
+            })
           }}
         />
       )}

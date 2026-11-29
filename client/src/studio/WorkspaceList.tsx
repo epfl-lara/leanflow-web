@@ -232,12 +232,14 @@ export function WorkspaceList({
                   },
                 ]
               : []),
-            ...(context.menu.target.kind === 'single-file' &&
-            (!context.menu.target.accessRole ||
-              context.menu.target.accessRole === 'admin')
+            ...(!context.menu.target.accessRole ||
+            context.menu.target.accessRole === 'admin'
               ? [
                   {
-                    label: 'Rename playground',
+                    label:
+                      context.menu.target.kind === 'single-file'
+                        ? 'Rename playground'
+                        : 'Rename project',
                     icon: <Icon name="edit" size={15} />,
                     disabled:
                       disabled || context.menu.target.status === 'preparing',
