@@ -52,8 +52,7 @@ import { GitPublisher } from './git-publish.mjs'
 import { validateGitBranch } from './git-branches.mjs'
 import { pdfDisposition } from './pdf-preview.mjs'
 import { projectPaperLinks, projectTexPaperLinks } from './paper-links.mjs'
-import { isPdfFile } from '../shared/file-previews.mjs'
-import { readMediaPreview, sendMediaPreview } from './media-preview.mjs'
+import { installFilePreviewRoute } from './media-preview.mjs'
 import { installProjectDownloadRoutes } from './project-downloads.mjs'
 import { installProjectSharingRoutes } from './project-sharing.mjs'
 import { ProjectDocuments } from './project-documents.mjs'
@@ -1140,25 +1139,7 @@ export async function createStudio({
       res.off('close', disconnected)
     }
   })
-  app.get('/api/projects/:id/file-preview', async (req, res) => {
-    if (!isPdfFile(req.query.path)) {
-      const preview = await readMediaPreview(
-        workspaces,
-        req.params.id,
-        req.user.id,
-        req.query.path,
-      )
-      return sendMediaPreview(res, preview)
-    }
-    const preview = await workspaces.readPdfPreview(
-      req.params.id,
-      req.user.id,
-      req.query.path,
-    )
-    res.setHeader('Content-Type', 'application/pdf')
-    res.setHeader('Content-Disposition', pdfDisposition(preview.path))
-    res.send(preview.content)
-  })
+  installFilePreviewRoute(app, workspaces)
   app.post('/api/projects/:id/library-source', async (req, res) =>
     res.json(
       await workspaces.readLibrarySource(req.params.id, req.user.id, req.body),

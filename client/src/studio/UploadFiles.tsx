@@ -2,15 +2,11 @@ import { useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { errorText, post } from './api'
 import './upload.css'
+import { MAX_SOURCE_UPLOAD_BYTES } from '../../../shared/source-limits.mjs'
 import {
-  sourceFileByteLimit,
-  MAX_SOURCE_UPLOAD_BYTES,
-} from '../../../shared/source-limits.mjs'
-import {
-  isPdfFile,
   isBinaryAssetFile,
   MAX_PDF_FILE_BYTES,
-  MAX_IMAGE_FILE_BYTES,
+  uploadFileByteLimit,
 } from '../../../shared/file-previews.mjs'
 
 export interface UploadFile {
@@ -43,11 +39,7 @@ export async function readSourceFiles(files: { file: File; path: string }[]) {
   const result: UploadFile[] = []
   for (const item of usable) {
     const binary = isBinaryAssetFile(item.path)
-    const limit = binary
-      ? isPdfFile(item.path)
-        ? MAX_PDF_FILE_BYTES
-        : MAX_IMAGE_FILE_BYTES
-      : sourceFileByteLimit(item.path)
+    const limit = uploadFileByteLimit(item.path)
     if (item.file.size > limit)
       throw new Error(
         `${item.path} is larger than ${limit / (1024 * 1024)} MiB. Choose a smaller file.`,

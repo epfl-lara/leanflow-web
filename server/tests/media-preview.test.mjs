@@ -4,13 +4,15 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { crc32 } from 'node:zlib'
 import { createStudio } from '../studio.mjs'
 import { validateImageBytes } from '../image-preview.mjs'
-import { sanitizedHtmlPreview } from '../media-preview.mjs'
+import { sanitizedHtmlPreview } from '../html-preview.mjs'
 import {
   imageMimeType,
   isBinaryAssetFile,
   isImageFile,
+  MAX_HTML_PREVIEW_BYTES,
   MAX_IMAGE_FILE_BYTES,
 } from '../../shared/file-previews.mjs'
 
@@ -144,10 +146,13 @@ async function fixture(t) {
   )
   runtime.run = () => assert.fail('Media reads must not run commands')
   const base = `http://127.0.0.1:${studio.server.address().port}/api/projects/${project.id}`
-  const preview = (name, actor = owner) =>
+  const preview = (name, actor = owner, headers = {}) =>
     fetch(`${base}/file-preview?path=${encodeURIComponent(name)}`, {
-      signal: AbortSignal.timeout(5000),
-      headers: actor ? { Authorization: `Bearer ${actor.token}` } : {},
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        ...headers,
+        ...(actor ? { Authorization: `Bearer ${actor.token}` } : {}),
+      },
     })
   return { ...studio, ...accounts, project, dataDir, preview, base }
 }
@@ -178,6 +183,86 @@ test('image previews retain supported bytes and MIME only for project members, i
   assert.equal((await f.preview('figure.png', f.outsider)).status, 404)
   await f.workspaces.removeMember(f.project.id, f.owner.id, f.viewer.id)
   assert.equal((await f.preview('figure.png', f.viewer)).status, 404)
+})
+
+test('large HTML uploads open with negotiated compression and keep the original bytes', async (t) => {
+  const f = await fixture(t)
+  const source =
+    '<h1>Chapter 1</h1><pre>' +
+    'A generated line of source.\n'.repeat(350_000) +
+    '</pre>' +
+    '<p>Step</p>'.repeat(21_000) +
+    '<h2>End of chapter</h2><script>window.fixture = true</script>'
+  const headers = { Authorization: `Bearer ${f.owner.token}` }
+  const uploaded = await fetch(`${f.base}/upload`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      files: [{ path: 'chapter.html', content: source }],
+    }),
+  })
+  assert.equal(uploaded.status, 200, await uploaded.text())
+  const editor = await fetch(`${f.base}/file?path=chapter.html`, { headers })
+  assert.equal(editor.status, 413)
+  assert.match((await editor.json()).error, /Use the preview/)
+
+  const preview = await f.preview('chapter.html', f.viewer, {
+    'Accept-Encoding': 'gzip',
+  })
+  assert.equal(
+    preview.status,
+    200,
+    preview.ok ? undefined : await preview.text(),
+  )
+  assert.equal(preview.headers.get('content-encoding'), 'gzip')
+  assert.match(preview.headers.get('vary'), /Accept-Encoding/i)
+  assert.match(
+    preview.headers.get('content-security-policy'),
+    /default-src 'none'.*sandbox/,
+  )
+  const html = await preview.text()
+  assert.match(html, /<h2>End of chapter<\/h2>/)
+  assert.doesNotMatch(html, /<script>/)
+  assert.equal(
+    await fs.readFile(path.join(f.project.root, 'chapter.html'), 'utf8'),
+    source,
+  )
+})
+
+test('an original HTML file is downloadable when it exceeds the preview limit', async (t) => {
+  const f = await fixture(t)
+  const filename = path.join(f.project.root, 'export.html')
+  await fs.writeFile(filename, '<h1>Original export</h1>')
+  await fs.truncate(filename, MAX_HTML_PREVIEW_BYTES + 1)
+  const preview = await f.preview('export.html')
+  assert.equal(preview.status, 413)
+  assert.match((await preview.json()).error, /32 MiB preview limit/)
+  const original = await fetch(`${f.base}/download?path=export.html`, {
+    headers: { Authorization: `Bearer ${f.owner.token}` },
+  })
+  assert.equal(original.status, 200)
+  assert.match(original.headers.get('content-disposition'), /attachment/)
+  const bytes = Buffer.from(await original.arrayBuffer())
+  assert.equal(bytes.length, MAX_HTML_PREVIEW_BYTES + 1)
+  assert.equal(bytes.subarray(0, 24).toString(), '<h1>Original export</h1>')
+})
+
+test('HTML previews can render a long uninterrupted text node at the byte limit', async (t) => {
+  const f = await fixture(t)
+  const source = Buffer.alloc(MAX_HTML_PREVIEW_BYTES, 'a')
+  const end = '</pre><h2>End of the chapter λ</h2>'
+  source.write('<pre>')
+  source.write(end, source.length - Buffer.byteLength(end))
+  await fs.writeFile(path.join(f.project.root, 'big.html'), source)
+  const preview = await f.preview('big.html', f.owner, {
+    'Accept-Encoding': 'gzip',
+  })
+  assert.equal(
+    preview.status,
+    200,
+    preview.ok ? undefined : await preview.text(),
+  )
+  assert.match(await preview.text(), /<h2>End of the chapter λ<\/h2>/)
 })
 
 test('media previews reject traversal, hidden files, symlinks, bad content, dimensions, and oversized images', async (t) => {
@@ -359,6 +444,40 @@ test('HTML sanitization limits asset work and rejects path escape without readin
     ),
     { status: 413 },
   )
+  await assert.rejects(
+    sanitizedHtmlPreview('<br>'.repeat(160_000), 'index.html', async () =>
+      assert.fail('No assets expected'),
+    ),
+    { status: 413 },
+  )
+})
+
+test('repeated local images share reads and still count toward rendered preview size', async () => {
+  const textChunk = Buffer.alloc(4 * 1024 * 1024, 65)
+  textChunk.writeUInt32BE(textChunk.length - 12)
+  textChunk.write('tEXtComment\0', 4)
+  textChunk.writeUInt32BE(
+    crc32(textChunk.subarray(4, -4)),
+    textChunk.length - 4,
+  )
+  const bytes = Buffer.concat([
+    png.subarray(0, -12),
+    textChunk,
+    png.subarray(-12),
+  ])
+  let reads = 0
+  const html = await sanitizedHtmlPreview(
+    '<img src="figure.png" alt="Figure">'.repeat(20),
+    'index.html',
+    async () => {
+      reads++
+      return { content: bytes }
+    },
+  )
+  assert.equal(reads, 1)
+  assert.equal([...html.matchAll(/alt="Figure"/g)].length, 20)
+  const embedded = [...html.matchAll(/src="data:image\/png;base64,/g)].length
+  assert(embedded > 1 && embedded < 20)
 })
 
 test('expanded image uploads preserve binary data while SVG uploads remain editable source', async (t) => {

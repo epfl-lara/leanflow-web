@@ -63,7 +63,7 @@ Build the optional TeX worker image separately from the Lean worker:
 bash scripts/build-tex-worker.sh
 ```
 
-The default image name is `leanflow-tex:local`. To use another name, set `STUDIO_TEX_IMAGE` when building and in the server environment. The server resolves that tag to an immutable image ID before compiling. A missing TeX image leaves Lean features available and shows an actionable message in the PDF panel. Build a new image tag for an upgrade and change the server setting during an idle restart.
+The default image name is `leanflow-tex:local`. To use another name, set `STUDIO_TEX_IMAGE` when building and in the server environment. The server resolves that tag to an immutable image ID before compiling. A missing TeX image leaves Lean features available and shows an actionable message in the PDF panel. Build a new image tag for an upgrade and change the server setting during an idle restart. Rebuild the image to enable the [larger LaTeX inputs and PDFs](UsingLeanFlow.md#edit-and-compile-latex).
 
 This worker includes latexmk, pdfLaTeX, BibTeX, common LaTeX/math/TikZ packages, and PDF text extraction. Builds run without networking, provider credentials, Lean dependencies, or a shared home directory. Project recipes are ignored and shell escape is disabled. Only bounded source inputs are copied into a disposable working directory. The compiler writes to temporary memory storage; the server validates bounded artifact transfers before saving PDFs, extracted text, and reports outside project sources. Recent build history and the last successful PDF are retained per project. Permanently deleting a chat also deletes its candidate TeX builds.
 

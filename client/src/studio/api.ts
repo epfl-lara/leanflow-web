@@ -334,7 +334,7 @@ export interface OpenFile {
   unavailable?: boolean
   line?: number
   column?: number
-  preview?: 'pdf' | 'image'
+  preview?: 'pdf' | 'image' | 'html'
 }
 export interface PaperLink {
   id: string

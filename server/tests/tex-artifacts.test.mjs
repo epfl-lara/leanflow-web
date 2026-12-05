@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,6 +10,8 @@ const token = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 const encode = (value) => Buffer.from(value).toString('base64')
 const frame = (artifacts, nonce = token) =>
   `LEANFLOW_TEX_ARTIFACTS:${nonce}:${JSON.stringify({ artifacts })}\n`
+const chunk = (name, bytes, nonce = token) =>
+  `LEANFLOW_TEX_ARTIFACT_CHUNK:${nonce}:${name}:${encode(bytes)}\n`
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tex-artifacts-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true }))
@@ -63,11 +66,77 @@ test('invalid nonce, unknown names, duplicate frames, missing reports and noncan
     const receiver = createTexArtifactReceiver(
       token,
       (text) => visible.push(text),
-      assert.fail,
+      (error) => assert.equal(error.status, 502),
     )
     receiver.append(transport, 'stdout')
     await assert.rejects(receiver.publish(directory), { status: 502 })
     assert.equal(visible.join(''), '')
+    assert.deepEqual(await fs.readdir(directory), [])
+  }
+})
+
+test('chunked transfers publish PDFs above the old 16 MiB limit with exact bytes', async (t) => {
+  const directory = await fixture(t)
+  const visible = []
+  const receiver = createTexArtifactReceiver(
+    token,
+    (text) => visible.push(text),
+    assert.fail,
+  )
+  const hash = createHash('sha256')
+  const pdfSize = 18 * 1024 * 1024
+  const block = Buffer.alloc(64 * 1024)
+  receiver.append('Building a large document\n', 'stdout')
+  for (let offset = 0; offset < pdfSize; offset += block.length) {
+    block.writeUInt32LE(offset)
+    hash.update(block)
+    const row = chunk('document.pdf', block)
+    receiver.append(row.slice(0, 18), 'stdout')
+    receiver.append(row.slice(18), 'stdout')
+  }
+  receiver.append(
+    chunk('result.json', '{}') +
+      frame({
+        'document.pdf': pdfSize,
+        'document.txt': 0,
+        'result.json': 2,
+      }),
+    'stdout',
+  )
+  assert.equal(await receiver.publish(directory), 'Building a large document\n')
+  assert.equal(visible.join(''), 'Building a large document\n')
+  const pdf = await fs.readFile(path.join(directory, 'document.pdf'))
+  assert.equal(pdf.length, pdfSize)
+  assert.equal(
+    createHash('sha256').update(pdf).digest('hex'),
+    hash.digest('hex'),
+  )
+  assert.equal((await fs.stat(path.join(directory, 'document.txt'))).size, 0)
+})
+
+test('chunked transfers reject partial, oversized, mixed and foreign records before writing artifacts', async (t) => {
+  const directory = await fixture(t)
+  const report = chunk('result.json', '{}')
+  for (const transport of [
+    report,
+    report + frame({ 'result.json': 3 }),
+    report + frame({ 'result.json': encode('{}') }),
+    report + chunk('document.txt', 'extra') + frame({ 'result.json': 2 }),
+    report + report + frame({ 'result.json': 4 }),
+    report + chunk('../outside', 'hidden') + frame({ 'result.json': 2 }),
+    report +
+      chunk('document.pdf', 'invalid token', 'wrong-nonce') +
+      frame({ 'result.json': 2 }),
+    report +
+      chunk('document.pdf', Buffer.alloc(64 * 1024 + 1)) +
+      frame({ 'result.json': 2 }),
+    report + frame({ 'result.json': 2 }) + chunk('document.txt', 'extra'),
+  ]) {
+    const receiver = createTexArtifactReceiver(token, assert.fail, (error) =>
+      assert.equal(error.status, 502),
+    )
+    receiver.append(transport, 'stdout')
+    await assert.rejects(receiver.publish(directory), { status: 502 })
     assert.deepEqual(await fs.readdir(directory), [])
   }
 })

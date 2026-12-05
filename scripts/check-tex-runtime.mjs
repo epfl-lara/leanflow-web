@@ -2,10 +2,11 @@
 // Real Docker compilation and application artifact lifecycle, without provider calls.
 // Uses its own database and sources; STUDIO_DATA_DIR is deliberately not used.
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { crc32, deflateSync } from 'node:zlib'
 import { Runtime } from '../server/runtime.mjs'
 import { WorkspaceStore } from '../server/workspaces.mjs'
 import { EventStore } from '../server/events.mjs'
@@ -72,6 +73,32 @@ async function fixtureProject(name) {
   return project
 }
 
+function largeFigure() {
+  const dimension = 2048
+  const rowBytes = 1 + dimension * 3
+  const pixels = randomBytes(dimension * rowBytes)
+  for (let row = 0; row < dimension; row++) pixels[row * rowBytes] = 0
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(dimension, 0)
+  header.writeUInt32BE(dimension, 4)
+  header[8] = 8
+  header[9] = 2
+  const chunk = (type, content) => {
+    const bytes = Buffer.alloc(12 + content.length)
+    bytes.writeUInt32BE(content.length)
+    bytes.write(type, 4)
+    content.copy(bytes, 8)
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4)
+    return bytes
+  }
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels, { level: 0 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
 const main = String.raw`\documentclass{article}
 \usepackage{amsmath,local}
 \begin{document}
@@ -99,6 +126,7 @@ const compile = async (project, selectedRoot = rootFile) =>
   )
 
 try {
+  await runtime.init()
   const info = await runtime.texInfo()
   assert.equal(info.available, true, info.error)
   report.imageId = info.imageId
@@ -170,6 +198,54 @@ try {
   })
   report.checks.push(
     'multi-file PDF, local style, bibliography, text extraction, private snapshot and ownership',
+  )
+
+  const illustrated = await fixtureProject('Illustrated document')
+  for (let index = 1; index <= 3; index++)
+    await fs.writeFile(
+      path.join(illustrated.root, `figure-${index}.png`),
+      largeFigure(),
+    )
+  await fs.writeFile(
+    path.join(illustrated.root, 'main.tex'),
+    String.raw`\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\includegraphics[width=3in]{figure-1.png}\newpage
+\includegraphics[width=3in]{figure-2.png}\newpage
+\includegraphics[width=3in]{figure-3.png}\par End of the illustrated document.
+\end{document}
+`,
+  )
+  const large = await compile(illustrated, 'main.tex')
+  assert.equal(large.status, 'completed', large.error || large.log)
+  assert.equal(large.pageCount, 3)
+  const largePdf = (await builds.readPdf(owner, large.id)).content
+  assert(largePdf.length > 32 * 1024 * 1024)
+  assert.match(
+    (await builds.readText(owner, large.id)).content,
+    /End of the illustrated document/,
+  )
+  await fs.writeFile(path.join(illustrated.root, 'figures.pdf'), largePdf)
+  await fs.writeFile(
+    path.join(illustrated.root, 'appendix.tex'),
+    String.raw`\documentclass{article}
+\usepackage{pdfpages}
+\begin{document}
+\includepdf[pages=-]{figures.pdf}
+\end{document}
+`,
+  )
+  const appendix = await compile(illustrated, 'appendix.tex')
+  assert.equal(appendix.status, 'completed', appendix.error || appendix.log)
+  assert.equal(appendix.pageCount, 3)
+  assert(events.getMetadata(appendix.id).sourceBytes > 64 * 1024 * 1024)
+  assert(
+    (await builds.readPdf(owner, appendix.id)).content.length >
+      32 * 1024 * 1024,
+  )
+  report.checks.push(
+    'larger PDF transfer, reuse of a large PDF figure, and compilation with more than 64 MiB of saved inputs',
   )
 
   await fs.writeFile(

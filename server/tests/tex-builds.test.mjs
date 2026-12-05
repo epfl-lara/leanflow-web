@@ -8,7 +8,12 @@ import { createStudio } from '../studio.mjs'
 import { TexBuildManager } from '../tex-builds.mjs'
 import { uploadedFiles } from '../project-import.mjs'
 import { validateWorkspaceFilePath } from '../workspaces.mjs'
-import { TEX_FILE_MAX_BYTES, TEX_SOURCE_MAX_FILES } from '../../shared/tex.mjs'
+import {
+  TEX_FILE_MAX_BYTES,
+  TEX_PDF_MAX_BYTES,
+  TEX_ROOT_MAX_BYTES,
+  TEX_SOURCE_MAX_FILES,
+} from '../../shared/tex.mjs'
 
 const toolchain = 'leanprover/lean4:v4.34.1'
 const pdf = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n')
@@ -855,6 +860,11 @@ test('TeX rejects missing or symlinked roots, oversized inputs, and source captu
   await fs.truncate(big, TEX_FILE_MAX_BYTES + 1)
   assert.match((await f.compile()).error, /16 MiB/)
   await fs.rm(big)
+  const main = path.join(f.project.root, 'main.tex')
+  const original = await fs.readFile(main)
+  await fs.truncate(main, TEX_ROOT_MAX_BYTES + 1)
+  assert.match((await f.compile()).error, /8 MiB: main.tex/)
+  await fs.writeFile(main, original)
   const inputDir = path.join(f.project.root, 'many')
   await fs.mkdir(inputDir)
   await Promise.all(
@@ -888,7 +898,7 @@ test('generated artifact reads reject symlink escapes, oversized outputs, and po
     await fs.writeFile(path.join(directory, 'document.pdf'), pdf)
     await fs.truncate(
       path.join(directory, 'document.pdf'),
-      16 * 1024 * 1024 + 1,
+      TEX_PDF_MAX_BYTES + 1,
     )
     return { code: 0 }
   }

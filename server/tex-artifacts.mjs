@@ -1,15 +1,21 @@
 import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
+import { TEX_PDF_MAX_BYTES } from '../shared/tex.mjs'
 import { TEX_SYNCTEX_MAX_BYTES } from './tex-synctex.mjs'
 
 const limits = new Map([
   ['result.json', 1024 * 1024],
-  ['document.pdf', 16 * 1024 * 1024],
+  ['document.pdf', TEX_PDF_MAX_BYTES],
   ['document.txt', 512 * 1024],
   ['synctex.json', TEX_SYNCTEX_MAX_BYTES],
 ])
-const maxFrame = 26 * 1024 * 1024
+const manifestPrefix = 'LEANFLOW_TEX_ARTIFACTS:'
+const chunkPrefix = 'LEANFLOW_TEX_ARTIFACT_CHUNK:'
+const chunkBytes = 64 * 1024
+const maxChunkFrame = Math.ceil(chunkBytes / 3) * 4 + 128
+// Older compiler images put all artifacts in a single base64 JSON record.
+const maxManifestFrame = 26 * 1024 * 1024
 const maxLog = 256 * 1024
 const invalid = () =>
   Object.assign(
@@ -19,14 +25,28 @@ const invalid = () =>
     { status: 502 },
   )
 
+function decodeArtifact(encoded, limit) {
+  if (
+    typeof encoded !== 'string' ||
+    encoded.length > Math.ceil(limit / 3) * 4 ||
+    encoded.length % 4
+  )
+    throw invalid()
+  const bytes = Buffer.from(encoded, 'base64')
+  if (bytes.length > limit || bytes.toString('base64') !== encoded)
+    throw invalid()
+  return bytes
+}
+
 export function createTexArtifactReceiver(token, onOutput, onFailure) {
-  const prefix = `LEANFLOW_TEX_ARTIFACTS:${token}:`
-  const framePrefix = 'LEANFLOW_TEX_ARTIFACTS:'
-  let output = '',
+  const manifestHeader = `${manifestPrefix}${token}:`
+  const chunkHeader = `${chunkPrefix}${token}:`
+  const received = new Map()
+  let log = '',
     line = '',
     mode = 'prefix',
-    displayed = 0,
     stderrSize = 0,
+    manifest,
     error
   const fail = () => {
     if (!error) {
@@ -35,8 +55,8 @@ export function createTexArtifactReceiver(token, onOutput, onFailure) {
     }
   }
   const display = (value) => {
-    const accepted = value.slice(0, Math.max(0, maxLog - displayed))
-    displayed += accepted.length
+    const accepted = value.slice(0, maxLog - log.length)
+    log += accepted
     if (accepted) {
       try {
         onOutput?.(accepted, 'stdout')
@@ -44,6 +64,52 @@ export function createTexArtifactReceiver(token, onOutput, onFailure) {
         fail()
       }
     }
+  }
+  const receiveChunk = (record) => {
+    if (manifest || !record.startsWith(chunkHeader)) throw invalid()
+    const separator = record.indexOf(':', chunkHeader.length)
+    const name = record.slice(chunkHeader.length, separator)
+    const limit = limits.get(name)
+    if (separator < 0 || !limit) throw invalid()
+    const entry = received.get(name) || { size: 0, chunks: [] }
+    if (entry.chunks.length && entry.chunks.at(-1).length !== chunkBytes)
+      throw invalid()
+    const bytes = decodeArtifact(
+      record.slice(separator + 1),
+      Math.min(chunkBytes, limit - entry.size),
+    )
+    if (!bytes.length) throw invalid()
+    entry.size += bytes.length
+    entry.chunks.push(bytes)
+    received.set(name, entry)
+  }
+  const receiveManifest = (record) => {
+    if (manifest || !record.startsWith(manifestHeader)) throw invalid()
+    const frame = JSON.parse(record.slice(manifestHeader.length))
+    if (
+      !frame ||
+      typeof frame !== 'object' ||
+      Array.isArray(frame) ||
+      Object.keys(frame).length !== 1 ||
+      !frame.artifacts ||
+      typeof frame.artifacts !== 'object' ||
+      Array.isArray(frame.artifacts) ||
+      !Object.hasOwn(frame.artifacts, 'result.json')
+    )
+      throw invalid()
+    manifest = frame.artifacts
+  }
+  const endLine = () => {
+    try {
+      const record = line.endsWith('\n') ? line.slice(0, -1) : line
+      if (mode === 'chunk') receiveChunk(record)
+      else if (mode === 'manifest') receiveManifest(record)
+      else if (mode === 'prefix') display(line)
+    } catch {
+      fail()
+    }
+    line = ''
+    mode = 'prefix'
   }
   return {
     append(text, stream) {
@@ -54,72 +120,56 @@ export function createTexArtifactReceiver(token, onOutput, onFailure) {
         return
       }
       if (stream !== 'stdout') return
-      if (output.length + text.length > maxFrame + maxLog + prefix.length) {
+      if (text.length > maxManifestFrame + maxLog) {
         fail()
         return
       }
-      output += text
       for (const part of text.split(/(?<=\n)/)) {
         if (!part) continue
-        if (mode === 'prefix') {
+        if (mode === 'log') display(part)
+        else {
           line += part
-          if (line.startsWith(framePrefix)) mode = 'frame'
-          else if (!framePrefix.startsWith(line)) {
-            display(line)
-            mode = 'log'
-            line = ''
+          if (mode === 'prefix') {
+            if (line.startsWith(chunkPrefix)) mode = 'chunk'
+            else if (line.startsWith(manifestPrefix)) mode = 'manifest'
+            else if (
+              !chunkPrefix.startsWith(line) &&
+              !manifestPrefix.startsWith(line)
+            ) {
+              display(line)
+              mode = 'log'
+              line = ''
+            }
           }
-        } else if (mode === 'log') display(part)
-        if (part.endsWith('\n')) {
-          if (mode === 'prefix') display(line)
-          line = ''
-          mode = 'prefix'
         }
+        if (line.length > (mode === 'chunk' ? maxChunkFrame : maxManifestFrame))
+          fail()
+        if (error) return
+        if (part.endsWith('\n')) endLine()
+        if (error) return
       }
     },
     async publish(directory) {
+      if (!error && line) endLine()
       if (error) throw error
-      const rows = output.split('\n')
-      const frames = rows.filter((row) => row.startsWith(framePrefix))
       if (
-        frames.length !== 1 ||
-        !frames[0].startsWith(prefix) ||
-        frames[0].length > maxFrame
+        !manifest ||
+        [...received.keys()].some((name) => !Object.hasOwn(manifest, name))
       )
         throw invalid()
-      let frame
-      try {
-        frame = JSON.parse(frames[0].slice(prefix.length))
-      } catch {
-        throw invalid()
-      }
-      if (
-        !frame ||
-        typeof frame !== 'object' ||
-        Array.isArray(frame) ||
-        Object.keys(frame).length !== 1 ||
-        !frame.artifacts ||
-        typeof frame.artifacts !== 'object' ||
-        Array.isArray(frame.artifacts) ||
-        !Object.hasOwn(frame.artifacts, 'result.json')
-      )
-        throw invalid()
-      const artifacts = []
-      for (const [name, encoded] of Object.entries(frame.artifacts)) {
+      const entries = Object.entries(manifest)
+      const legacy =
+        !received.size &&
+        entries.every(([, value]) => typeof value === 'string')
+      const artifacts = entries.map(([name, value]) => {
         const limit = limits.get(name)
-        if (
-          !limit ||
-          typeof encoded !== 'string' ||
-          encoded.length > Math.ceil(limit / 3) * 4 ||
-          encoded.length % 4 ||
-          /[^A-Za-z0-9+/=]/.test(encoded)
-        )
+        if (!limit) throw invalid()
+        if (legacy) return [name, [decodeArtifact(value, limit)]]
+        const entry = received.get(name)
+        if (!Number.isSafeInteger(value) || value !== (entry?.size ?? 0))
           throw invalid()
-        const bytes = Buffer.from(encoded, 'base64')
-        if (bytes.length > limit || bytes.toString('base64') !== encoded)
-          throw invalid()
-        artifacts.push([name, bytes])
-      }
+        return [name, entry?.chunks ?? []]
+      })
       const parent = await fs.open(
         directory,
         constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -130,7 +180,7 @@ export function createTexArtifactReceiver(token, onOutput, onFailure) {
           path.resolve(directory)
         )
           throw invalid()
-        for (const [name, bytes] of artifacts) {
+        for (const [name, chunks] of artifacts) {
           const file = await fs.open(
             `/proc/self/fd/${parent.fd}/${name}`,
             constants.O_WRONLY |
@@ -140,7 +190,7 @@ export function createTexArtifactReceiver(token, onOutput, onFailure) {
             0o600,
           )
           try {
-            await file.writeFile(bytes)
+            await file.writeFile(chunks)
           } finally {
             await file.close()
           }
@@ -148,10 +198,7 @@ export function createTexArtifactReceiver(token, onOutput, onFailure) {
       } finally {
         await parent.close()
       }
-      return rows
-        .filter((row) => !row.startsWith(framePrefix))
-        .join('\n')
-        .slice(0, maxLog)
+      return log
     },
   }
 }

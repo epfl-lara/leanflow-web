@@ -681,10 +681,11 @@ export function Studio() {
   )
   const dirty = dirtyFiles.length > 0
   const pdfPreview = file?.preview === 'pdf'
-  const binaryPreview = !!file?.preview
+  const binaryPreview = pdfPreview || file?.preview === 'image'
   const imagePreview =
     file?.preview === 'image' || (isSvgFile(file?.path) && markupPreview)
-  const htmlPreview = isHtmlFile(file?.path) && markupPreview
+  const showingMarkup = markupPreview || file?.preview === 'html'
+  const htmlPreview = isHtmlFile(file?.path) && showingMarkup
   const texFiles = useMemo(
     () =>
       files
@@ -1265,7 +1266,8 @@ export function Studio() {
       {
         reload = false,
         preview = true,
-      }: { reload?: boolean; preview?: boolean } = {},
+        editHtml = false,
+      }: { reload?: boolean; preview?: boolean; editHtml?: boolean } = {},
     ) => {
       const expected = bufferStore.getSnapshot().scope
       if (expected.projectId !== id) return
@@ -1314,12 +1316,18 @@ export function Studio() {
         const pdf = isPdfFile(path)
         const binary = isBinaryAssetFile(path)
         const cached = bufferStore.getSnapshot().buffers.get(path)
+        // Open large static documents without fetching the entire editor source.
+        const html =
+          isHtmlFile(path) &&
+          !editHtml &&
+          !line &&
+          (!cached || cached.preview === 'html')
         let value =
           cached &&
           (cached.content !== cached.savedContent || bufferStore.isSaving(path))
             ? cached
-            : binary
-              ? { content: '', hash: '', readOnly: true }
+            : binary || html
+              ? { content: '', hash: '', readOnly: binary }
               : await api<{
                   content: string
                   hash: string
@@ -1345,7 +1353,8 @@ export function Studio() {
           bufferStore.getSnapshot().file?.path === path &&
           value.content === latest.content &&
           value.hash === latest.hash &&
-          !binary
+          !binary &&
+          !html
         ) {
           revealCurrent()
           return
@@ -1367,7 +1376,7 @@ export function Studio() {
               filesRef.current.find((item) => item.path === path)?.readOnly,
             line,
             column,
-            preview: pdf ? 'pdf' : binary ? 'image' : undefined,
+            preview: pdf ? 'pdf' : binary ? 'image' : html ? 'html' : undefined,
           },
           { preview: previewRequested() },
         )
@@ -4166,9 +4175,26 @@ export function Studio() {
                 {(isHtmlFile(file?.path) || isSvgFile(file?.path)) && (
                   <button
                     className="button small secondary"
-                    aria-pressed={markupPreview}
+                    aria-pressed={showingMarkup}
                     disabled={previewBusy || opening}
                     onClick={() => {
+                      if (file?.preview === 'html') {
+                        const expected = bufferStore.getSnapshot().scope
+                        const path = file.path
+                        void openFile(project.id, path, undefined, undefined, {
+                          reload: true,
+                          editHtml: true,
+                        }).then(() => {
+                          const current = bufferStore.getSnapshot().file
+                          if (
+                            bufferStore.isCurrent(expected) &&
+                            current?.path === path &&
+                            !current.preview
+                          )
+                            setMarkupPreview(false)
+                        })
+                        return
+                      }
                       if (markupPreview) {
                         setMarkupPreview(false)
                         return
@@ -4194,7 +4220,7 @@ export function Studio() {
                   >
                     {previewBusy
                       ? 'Saving…'
-                      : `${markupPreview ? (file?.readOnly ? 'View' : 'Edit') : 'Preview'} ${isHtmlFile(file?.path) ? 'HTML' : 'SVG'}${markupPreview && file?.readOnly ? ' source' : ''}`}
+                      : `${showingMarkup ? (file?.readOnly ? 'View' : 'Edit') : 'Preview'} ${isHtmlFile(file?.path) ? 'HTML' : 'SVG'}${showingMarkup && file?.readOnly ? ' source' : ''}`}
                   </button>
                 )}
                 {singleFileMode && (
@@ -4298,7 +4324,7 @@ export function Studio() {
                     key={`editor:${project.id}`}
                     projectId={project.id}
                     fileListing={fileListing}
-                    file={binaryPreview ? null : file}
+                    file={file?.preview ? null : file}
                     joining={!!file && collaboration.joining(file.path)}
                     buffers={buffers}
                     retainedPaths={retainedPaths}
@@ -4493,7 +4519,7 @@ export function Studio() {
                     key={`html:${project.id}:${file.path}:${file.generation}`}
                     projectId={project.id}
                     path={file.path}
-                    revision={file.hash}
+                    revision={`${file.hash}:${files.find(({ path }) => path === file.path)?.revision ?? ''}`}
                   />
                 ) : readingFile && file ? (
                   <MarkdownFilePreview

@@ -100,8 +100,10 @@ import {
 } from '../shared/source-limits.mjs'
 import {
   MAX_PDF_FILE_BYTES,
+  isHtmlFile,
   isPdfFile,
   isBinaryAssetFile,
+  uploadFileByteLimit,
 } from '../shared/file-previews.mjs'
 import {
   MoveError,
@@ -130,6 +132,8 @@ import {
   TEX_SOURCE_MAX_BYTES,
   TEX_SOURCE_MAX_FILES,
   TEX_FILE_MAX_BYTES,
+  TEX_PDF_MAX_BYTES,
+  TEX_ROOT_MAX_BYTES,
 } from '../shared/tex.mjs'
 import { validateSetupBuildTimeout } from './capacity.mjs'
 import { validateGitBranch } from './git-branches.mjs'
@@ -358,7 +362,9 @@ async function workspaceFileBytes(
   {
     missing = false,
     byteLimit = sourceFileByteLimit(filename),
-    tooLargeMessage = `Files larger than ${byteLimit / (1024 * 1024)} MiB are not editable. Reduce the file or split Lean sources into smaller modules.`,
+    tooLargeMessage = isHtmlFile(filename)
+      ? `HTML source files larger than ${byteLimit / (1024 * 1024)} MiB are too large for the editor. Use the preview or download the original to edit it locally.`
+      : `Files larger than ${byteLimit / (1024 * 1024)} MiB are not editable. Reduce the file or split Lean sources into smaller modules.`,
     signal,
     requireUnchanged = false,
   } = {},
@@ -659,8 +665,25 @@ async function captureTexInputs(
               )
             const before = await file.stat()
             if (!before.isFile()) fail('TeX input changed during capture.', 409)
-            if (before.size > TEX_FILE_MAX_BYTES)
-              fail(`TeX inputs must be at most 16 MiB: ${relative}`, 413)
+            const limit =
+              relative === selected
+                ? TEX_ROOT_MAX_BYTES
+                : isPdfFile(relative)
+                  ? TEX_PDF_MAX_BYTES
+                  : TEX_FILE_MAX_BYTES
+            const checkSize = (size) => {
+              if (size > limit)
+                fail(
+                  `This TeX input exceeds ${limit / (1024 * 1024)} MiB: ${relative}. Split large source files or reduce large figures.`,
+                  413,
+                )
+              if (bytes + size > TEX_SOURCE_MAX_BYTES)
+                fail(
+                  `The LaTeX inputs in this folder exceed ${TEX_SOURCE_MAX_BYTES / (1024 * 1024)} MiB in total. Move unused figures or compile a chapter from its own folder.`,
+                  413,
+                )
+            }
+            checkSize(before.size)
             stamps.push({
               path: relative,
               size: before.size,
@@ -670,38 +693,35 @@ async function captureTexInputs(
             })
             if (!hashInputs) {
               bytes += before.size
-              if (bytes > TEX_SOURCE_MAX_BYTES)
-                fail('TeX inputs exceed 64 MiB.', 413)
               files.push({ path: relative, size: before.size })
               continue
             }
-            const chunks = []
+            const digest = createHash('sha256')
+            const copy = output ? await fs.open(output, 'wx', 0o400) : null
             let size = 0
-            while (true) {
-              signal?.throwIfAborted()
-              const chunk = Buffer.allocUnsafe(
-                Math.min(65536, TEX_FILE_MAX_BYTES + 1 - size),
-              )
-              const { bytesRead } = await file.read(
-                chunk,
-                0,
-                chunk.length,
-                null,
-              )
-              if (!bytesRead) break
-              size += bytesRead
-              if (
-                size > TEX_FILE_MAX_BYTES ||
-                bytes + size > TEX_SOURCE_MAX_BYTES
-              )
-                fail(
-                  'TeX input capture exceeds its 64 MiB total or 16 MiB per-file limit.',
-                  413,
+            try {
+              const buffer = Buffer.allocUnsafe(65536)
+              while (true) {
+                signal?.throwIfAborted()
+                const { bytesRead } = await file.read(
+                  buffer,
+                  0,
+                  Math.min(buffer.length, limit + 1 - size),
+                  null,
                 )
-              chunks.push(chunk.subarray(0, bytesRead))
+                if (!bytesRead) break
+                size += bytesRead
+                checkSize(size)
+                const chunk = buffer.subarray(0, bytesRead)
+                digest.update(chunk)
+                await copy?.writeFile(chunk)
+              }
+            } finally {
+              await copy?.close()
             }
             const after = await file.stat()
             if (
+              before.size !== size ||
               before.size !== after.size ||
               before.mtimeNs !== after.mtimeNs ||
               before.mtimeMs !== after.mtimeMs ||
@@ -711,11 +731,8 @@ async function captureTexInputs(
                 'TeX input changed during capture. Save and compile again.',
                 409,
               )
-            const content = Buffer.concat(chunks, size)
-            if (output)
-              await fs.writeFile(output, content, { flag: 'wx', mode: 0o400 })
             bytes += size
-            files.push({ path: relative, hash: sha(content), size })
+            files.push({ path: relative, hash: digest.digest('hex'), size })
           } finally {
             await file.close()
           }
@@ -7640,11 +7657,11 @@ export class WorkspaceStore {
       this.#assertPlaygroundFile(project, filename)
       if (seen.has(filename)) fail('A change set contains duplicate paths')
       seen.add(filename)
+      const creatingUpload = reason === 'uploaded' && change.beforeHash === null
       const assetUpload =
-        reason === 'uploaded' &&
+        creatingUpload &&
         isBinaryAssetFile(filename) &&
-        Buffer.isBuffer(change.after) &&
-        change.beforeHash === null
+        Buffer.isBuffer(change.after)
       if (assetUpload) validateBinaryAsset(filename, change.after)
       else if (isBinaryAssetFile(filename))
         fail(
@@ -7654,7 +7671,10 @@ export class WorkspaceStore {
       else if (
         change.after !== null &&
         (typeof change.after !== 'string' ||
-          Buffer.byteLength(change.after) > sourceFileByteLimit(filename) ||
+          Buffer.byteLength(change.after) >
+            (creatingUpload
+              ? uploadFileByteLimit(filename)
+              : sourceFileByteLimit(filename)) ||
           change.after.includes('\0'))
       )
         fail('Invalid changed file content')

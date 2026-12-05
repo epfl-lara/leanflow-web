@@ -124,13 +124,13 @@ test('TeX workers expose only readonly sources, isolated temporary files, and fi
   assert.deepEqual(mounts, [`type=bind,src=${f.root},dst=/workspace,readonly`])
   assert.equal(args[args.indexOf('--network') + 1], 'none')
   assert.equal(args[args.indexOf('--log-driver') + 1], 'none')
-  assert.equal(args[args.indexOf('--ulimit') + 1], 'fsize=33554432:33554432')
+  assert.equal(args[args.indexOf('--ulimit') + 1], 'fsize=134217728:134217728')
   assert(args.includes('--read-only'))
   assert(args.includes('no-new-privileges'))
   assert(args.includes('/tmp:rw,nosuid,nodev,noexec,size=512m'))
   assert(
     args.some((value) =>
-      value.startsWith('/output:rw,nosuid,nodev,noexec,size=32m,'),
+      value.startsWith('/output:rw,nosuid,nodev,noexec,size=72m,'),
     ),
   )
   assert(args.includes(imageId))

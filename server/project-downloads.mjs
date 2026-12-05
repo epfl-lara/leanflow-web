@@ -2,6 +2,8 @@ import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import JSZip from 'jszip'
+import { isHtmlFile } from '../shared/file-previews.mjs'
+import { MAX_SOURCE_UPLOAD_BYTES } from '../shared/source-limits.mjs'
 import { validateWorkspaceFilePath } from './workspaces.mjs'
 
 const MiB = 1024 * 1024
@@ -305,12 +307,18 @@ export function installProjectDownloadRoutes(app, workspaces) {
     const onClose = () => controller.abort()
     res.once('close', onClose)
     try {
+      const filename = req.query.path
       const download = await createProjectDownload(
         workspaces,
         req.params.id,
         owner,
-        req.query.path,
-        { signal: controller.signal },
+        filename,
+        {
+          signal: controller.signal,
+          ...(isHtmlFile(filename)
+            ? { limits: { fileBytes: MAX_SOURCE_UPLOAD_BYTES } }
+            : {}),
+        },
       )
       if (res.destroyed) return
       res.setHeader('Content-Type', download.type)

@@ -1,4 +1,7 @@
-import { MAX_SOURCE_UPLOAD_BYTES } from './source-limits.mjs'
+import {
+  MAX_SOURCE_UPLOAD_BYTES,
+  sourceFileByteLimit,
+} from './source-limits.mjs'
 
 export const MAX_PDF_FILE_BYTES = MAX_SOURCE_UPLOAD_BYTES
 
@@ -9,7 +12,7 @@ export function isPdfFile(filename) {
 export const MAX_IMAGE_FILE_BYTES = 16 * 1024 * 1024
 export const MAX_IMAGE_PIXELS = 40 * 1024 * 1024
 export const MAX_SVG_PREVIEW_BYTES = 2 * 1024 * 1024
-export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
+export const MAX_HTML_PREVIEW_BYTES = 32 * 1024 * 1024
 
 const imageTypes = Object.freeze({
   png: 'image/png',
@@ -49,4 +52,11 @@ export function isHtmlFile(filename) {
 
 export function isBinaryAssetFile(filename) {
   return isPdfFile(filename) || isRasterImageFile(filename)
+}
+
+export function uploadFileByteLimit(filename) {
+  if (isPdfFile(filename)) return MAX_PDF_FILE_BYTES
+  if (isRasterImageFile(filename)) return MAX_IMAGE_FILE_BYTES
+  if (isHtmlFile(filename)) return MAX_HTML_PREVIEW_BYTES
+  return sourceFileByteLimit(filename)
 }

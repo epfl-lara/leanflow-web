@@ -10,3 +10,4 @@ export function isSvgFile(filename: unknown): boolean
 export function isRasterImageFile(filename: unknown): boolean
 export function isHtmlFile(filename: unknown): boolean
 export function isBinaryAssetFile(filename: unknown): boolean
+export function uploadFileByteLimit(filename: string): number

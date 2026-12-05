@@ -7,6 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -14,8 +15,10 @@ import tempfile
 import zlib
 
 
-MAX_SOURCE_BYTES = 64 * 1024 * 1024
-MAX_PDF_BYTES = 16 * 1024 * 1024
+MAX_SOURCE_BYTES = 128 * 1024 * 1024
+MAX_ROOT_BYTES = 8 * 1024 * 1024
+MAX_PDF_BYTES = 64 * 1024 * 1024
+ARTIFACT_CHUNK_BYTES = 64 * 1024
 MAX_TEXT_BYTES = 512 * 1024
 MAX_SYNCTEX_BYTES = 1024 * 1024
 MAX_SYNCTEX_INPUT_BYTES = 32 * 1024 * 1024
@@ -47,12 +50,14 @@ class SyncTexBox:
     has_children: bool = False
 
 
-def regular_file(path, limit):
+def regular_file(path, limit, size_error="A build file exceeds its size limit."):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            raise ValueError("A build file is not regular or exceeds its size limit.")
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("A build file is not a regular file.")
+        if info.st_size > limit:
+            raise ValueError(size_error)
         return os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
@@ -84,14 +89,15 @@ def copy_sources(destination):
                 raise ValueError("LaTeX projects must contain at most 4,096 files.")
             if name == ".env" or name.startswith(".env."):
                 raise ValueError("Private configuration cannot be compiled.")
-            with regular_file(current / name, MAX_SOURCE_BYTES - total) as stream:
+            size_error = "LaTeX project sources must total at most 128 MiB."
+            with regular_file(
+                current / name, MAX_SOURCE_BYTES - total, size_error
+            ) as stream:
                 with (target / name).open("xb") as copied:
                     while data := stream.read(64 * 1024):
                         total += len(data)
                         if total > MAX_SOURCE_BYTES:
-                            raise ValueError(
-                                "LaTeX project sources must total at most 64 MiB."
-                            )
+                            raise ValueError(size_error)
                         copied.write(data)
 
 
@@ -231,7 +237,10 @@ def write_output(name, content):
     temporary = OUTPUT / ("." + name + ".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as stream:
-        stream.write(content)
+        if isinstance(content, bytes):
+            stream.write(content)
+        else:
+            shutil.copyfileobj(content, stream, ARTIFACT_CHUNK_BYTES)
     os.replace(temporary, OUTPUT / name)
 
 
@@ -428,11 +437,10 @@ def compile_project(root_file):
         work = stage / "source"
         copy_sources(work)
         root = work / root_file
-        with regular_file(root, 8 * 1024 * 1024) as stream:
-            source = stream.read(8 * 1024 * 1024 + 1)
-        if len(source) > 8 * 1024 * 1024:
-            raise ValueError("The main TeX file must be at most 8 MiB.")
-        header = source[:16384].decode("utf-8-sig", errors="replace")
+        with regular_file(
+            root, MAX_ROOT_BYTES, "The main TeX file must be at most 8 MiB."
+        ) as stream:
+            header = stream.read(16384).decode("utf-8-sig", errors="replace")
         requested = re.search(
             r"^\s*%\s*!\s*TeX\s+(?:TS-)?program\s*=\s*(\S+)",
             header,
@@ -452,7 +460,8 @@ def compile_project(root_file):
         with tempfile.NamedTemporaryFile(
             mode="wb", prefix="leanflow-root-", suffix=".tex", dir=cwd, delete=False
         ) as entry:
-            entry.write(source)
+            with regular_file(root, MAX_ROOT_BYTES) as source:
+                shutil.copyfileobj(source, entry, ARTIFACT_CHUNK_BYTES)
             entry_path = Path(entry.name)
         build = stage / "build"
         build.mkdir()
@@ -516,18 +525,20 @@ def compile_project(root_file):
                 }
             )
         pdf = build / "document.pdf"
+        if pdf.exists() and pdf.stat().st_size > MAX_PDF_BYTES:
+            raise ValueError(
+                "The generated PDF exceeds 64 MiB. Reduce large figures or compile a chapter separately."
+            )
         success = code == 0
         text_truncated = False
         text_available = False
         page_count = None
         if success:
             with regular_file(pdf, MAX_PDF_BYTES) as stream:
-                content = stream.read(MAX_PDF_BYTES + 1)
-            if not content.startswith(b"%PDF-") or len(content) > MAX_PDF_BYTES:
-                raise ValueError(
-                    "The compiler did not produce a supported PDF under 16 MiB."
-                )
-            write_output("document.pdf", content)
+                if stream.read(5) != b"%PDF-":
+                    raise ValueError("The compiler did not produce a valid PDF.")
+                stream.seek(0)
+                write_output("document.pdf", stream)
             _, pdf_info, _ = capture(["pdfinfo", str(pdf)], cwd, env, limit=16384)
             page_match = re.search(r"^Pages:\s+(\d+)\s*$", pdf_info, re.MULTILINE)
             if page_match:
@@ -636,6 +647,7 @@ def main():
         record = json.dumps(result, ensure_ascii=False).encode("utf-8")
     write_output("result.json", record)
     artifacts = {}
+    print(flush=True)  # Compiler output may end in a partial line.
     for name, limit in [
         ("document.pdf", MAX_PDF_BYTES),
         ("document.txt", MAX_TEXT_BYTES),
@@ -644,9 +656,14 @@ def main():
     ]:
         try:
             with regular_file(OUTPUT / name, limit) as stream:
-                artifacts[name] = base64.b64encode(stream.read(limit + 1)).decode(
-                    "ascii"
-                )
+                size = 0
+                while chunk := stream.read(ARTIFACT_CHUNK_BYTES):
+                    size += len(chunk)
+                    if size > limit:
+                        raise ValueError("A build artifact exceeds its size limit.")
+                    encoded = base64.b64encode(chunk).decode("ascii")
+                    print(f"LEANFLOW_TEX_ARTIFACT_CHUNK:{token}:{name}:{encoded}")
+                artifacts[name] = size
         except FileNotFoundError:
             pass
     print(

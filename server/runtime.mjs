@@ -32,6 +32,7 @@ import {
   toolchainName,
 } from './lean-check.mjs'
 import { createTexArtifactReceiver } from './tex-artifacts.mjs'
+import { TEX_PDF_MAX_BYTES } from '../shared/tex.mjs'
 import { ContainerEngine } from './container-engine.mjs'
 import { localDependencyDirectories } from './dependency-layout.mjs'
 import { gitWorkerCommand } from './git-worker-command.mjs'
@@ -2530,13 +2531,13 @@ export class Runtime {
         Math.min(this.pidsLimit, 128),
       ),
       '--ulimit',
-      'fsize=33554432:33554432',
+      `fsize=${TEX_PDF_MAX_BYTES * 2}:${TEX_PDF_MAX_BYTES * 2}`,
       '--network',
       'none',
       '--tmpfs',
       '/tmp:rw,nosuid,nodev,noexec,size=512m',
       '--tmpfs',
-      `/output:rw,nosuid,nodev,noexec,size=32m,mode=0700,uid=${process.getuid?.() || 1000},gid=${process.getgid?.() || 1000}`,
+      `/output:rw,nosuid,nodev,noexec,size=72m,mode=0700,uid=${process.getuid?.() || 1000},gid=${process.getgid?.() || 1000}`,
       '--workdir',
       '/tmp',
       '--mount',

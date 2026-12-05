@@ -30,6 +30,7 @@ const sources = {
   'icon.ico': 'ICO fixture',
   'diagram.svg': svg,
   'document.html': html,
+  'chapter.html': 'Large HTML fixture',
   'theme.css':
     'body{font-family:system-ui,sans-serif;margin:20px} h1{color:rgb(18,52,86)}',
   'retry.png': 'PNG fixture',
@@ -170,6 +171,11 @@ try {
   binary.set('icon.ico', icoFixture(Buffer.from(encodings.icon, 'base64')))
   binary.set('retry.png', binary.get('wide.png'))
   binary.set('delayed.png', binary.get('wide.png'))
+  const chapter =
+    '<!--' +
+    'generated chapter '.repeat(540_000) +
+    '--><h1>Large chapter preview</h1>'
+  binary.set('chapter.html', Buffer.from(chapter))
   const workspaces = {
     get(id, actor) {
       assert.equal(actor, 'fixture-owner')
@@ -210,8 +216,8 @@ try {
     if (name === 'retry.png' && failNext) {
       failNext = false
       return route.fulfill({
-        status: 503,
-        json: { error: 'Preview temporarily unavailable. Retry the image.' },
+        status: 409,
+        json: { error: 'The image changed during preview. Retry the image.' },
       })
     }
     if (name === 'delayed.png' && delayNext) {
@@ -252,6 +258,14 @@ try {
   await page.route(`**/api/projects/${projectId}/download?*`, async (route) => {
     const url = new URL(route.request().url())
     assert.equal(route.request().headers()['x-leanflow-user'], 'fixture-owner')
+    if (url.searchParams.get('path') === 'chapter.html')
+      return route.fulfill({
+        contentType: 'application/octet-stream',
+        body: chapter,
+        headers: {
+          'Content-Disposition': 'attachment; filename="chapter.html"',
+        },
+      })
     assert.equal(url.searchParams.get('path'), 'diagram.svg')
     return route.fulfill({
       contentType: 'image/svg+xml',
@@ -322,7 +336,7 @@ try {
   await select('retry.png')
   await image()
     .getByRole('alert')
-    .getByText('Preview temporarily unavailable. Retry the image.', {
+    .getByText('The image changed during preview. Retry the image.', {
       exact: true,
     })
     .waitFor()
@@ -428,6 +442,47 @@ try {
   assert.equal(state.files[projectId]['document.html'], changed)
   report.checks.push(
     'Switching edited HTML back to preview waits for durable saving and renders the newly saved source.',
+  )
+
+  let chapterSourceReads = 0
+  await page.route(
+    `**/api/projects/${projectId}/file?path=chapter.html`,
+    async (route) => {
+      chapterSourceReads++
+      return route.fulfill({
+        status: 413,
+        json: {
+          error:
+            'HTML source files larger than 8 MiB are too large for the editor. Use the preview or download the original to edit it locally.',
+        },
+      })
+    },
+  )
+  await select('chapter.html')
+  await frame
+    .getByRole('heading', { name: 'Large chapter preview', exact: true })
+    .waitFor()
+  assert.equal(chapterSourceReads, 0)
+  await page.getByRole('button', { name: 'Edit HTML', exact: true }).click()
+  await page
+    .getByText(
+      'HTML source files larger than 8 MiB are too large for the editor.',
+      { exact: false },
+    )
+    .waitFor()
+  assert.equal(chapterSourceReads, 1)
+  await frame
+    .getByRole('heading', { name: 'Large chapter preview', exact: true })
+    .waitFor()
+  const chapterDownloadReady = page.waitForEvent('download')
+  await page
+    .getByRole('button', { name: 'Download original', exact: true })
+    .click()
+  const chapterDownload = await chapterDownloadReady
+  assert.equal(chapterDownload.suggestedFilename(), 'chapter.html')
+  assert.equal(await fs.readFile(await chapterDownload.path(), 'utf8'), chapter)
+  report.checks.push(
+    'Large HTML opens directly in the preview, keeps it open if source editing exceeds its limit, and downloads the original bytes.',
   )
 
   await loadedImage('diagram.svg')

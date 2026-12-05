@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { errorText } from './api'
+import { downloadWorkspaceFile } from './downloads'
 import { useFilePreview } from './useFilePreview'
 
 // The server sanitizes the document and embeds local assets. Keep fetched HTML
@@ -19,14 +22,33 @@ export function HtmlFileViewer({
     revision,
     projectId,
   )
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState('')
   return (
     <section className="html-file-viewer" aria-label="HTML document">
       <div className="media-file-actions">
         <button className="button small secondary" onClick={retry}>
           Reload HTML
         </button>
-        <span className="field-help">Static preview</span>
+        <button
+          className="button small subtle"
+          disabled={downloading}
+          onClick={() => {
+            setDownloading(true)
+            setDownloadError('')
+            void downloadWorkspaceFile(projectId, path)
+              .catch((error) => setDownloadError(errorText(error)))
+              .finally(() => setDownloading(false))
+          }}
+        >
+          {downloading ? 'Downloading…' : 'Download original'}
+        </button>
       </div>
+      {downloadError && (
+        <p className="error-message" role="alert">
+          {downloadError}
+        </p>
+      )}
       {error ? (
         <div className="file-preview-error">
           <p className="error-message" role="alert">

@@ -1,10 +1,10 @@
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
+import { MAX_SOURCE_UPLOAD_BYTES } from '../shared/source-limits.mjs'
 import {
-  sourceFileByteLimit,
-  MAX_SOURCE_UPLOAD_BYTES,
-} from '../shared/source-limits.mjs'
-import { isBinaryAssetFile } from '../shared/file-previews.mjs'
+  isBinaryAssetFile,
+  uploadFileByteLimit,
+} from '../shared/file-previews.mjs'
 import { decodeBinaryAsset } from './binary-assets.mjs'
 import { leanConfigurationFiles } from './project-initialization.mjs'
 
@@ -220,9 +220,10 @@ export function uploadedFiles(input, validatePath) {
           fail(`Invalid UTF-8 text in ${name}`, 415)
         if (file.content.includes('\0'))
           fail(`Binary files cannot be uploaded: ${name}`, 415)
-        if (Buffer.byteLength(file.content) > sourceFileByteLimit(name))
+        const limit = uploadFileByteLimit(name)
+        if (Buffer.byteLength(file.content) > limit)
           fail(
-            `Files must be at most ${sourceFileByteLimit(name) / (1024 * 1024)} MiB: ${name}`,
+            `Files must be at most ${limit / (1024 * 1024)} MiB: ${name}`,
             413,
           )
         content = file.content

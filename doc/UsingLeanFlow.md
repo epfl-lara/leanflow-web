@@ -104,7 +104,9 @@ Choose a `.pdf` file to open a read-only PDF viewer. Use **Download PDF** or **O
 
 Choose a PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, or SVG file in **Files** to view it. **Actual size** and **Fit image** control its display; **Download image** saves the original. Raster previews support files up to 16 MiB, with a bound on decoded image size. SVG previews support up to 2 MiB. Choose **Edit SVG** to edit its source, then **Preview SVG** to save and view your changes.
 
-Choose an HTML file to view its static page, including inline styles and local project images and stylesheets. Scripts, forms, and external resources are disabled. **Edit HTML** opens the source; **Preview HTML** saves changes before displaying the page. HTML previews support documents up to 2 MiB. Use **Reload HTML** after changing a linked image or stylesheet.
+Choose an HTML file to view its static page, including inline styles and local project images and stylesheets. Scripts, forms, and external resources are disabled. Upload or preview HTML files up to 32 MiB each. LeanFlow compresses the preview automatically during transfer. The limit applies to the saved file size. **Edit HTML** opens source files up to 8 MiB. **Preview HTML** saves your changes before displaying the page. Use **Reload HTML** after changing a linked image or stylesheet.
+
+Use **Download original** to open a large or complex page locally. You can download an individual HTML file up to 64 MiB. For a larger file, open it from your Git checkout or split it into smaller pages.
 
 Project images also display inside Markdown documents and assistant replies, using links such as `![Diagram](figures/diagram.svg)`. Choose an image to open it in **Files**. Ask Lemex to save generated diagrams as SVG; uploaded raster images can be linked as well. New raster output in an assistant's private copy is not published as a project file. External images stay links until you choose to open them.
 
@@ -132,6 +134,10 @@ Double-click a position in a current compiled PDF to focus the corresponding LaT
 Use **Ask & Search** to ask Lemex to read, edit, and compile a document. It can read the generated PDF's extracted text and use compiler diagnostics to repair LaTeX. Text extraction can omit figures and mathematical layout. Review-first edits remain candidates until accepted; live editing follows the option selected for Ask & Search. A successful TeX build does not verify Lean proofs.
 
 The compiler supports pdfLaTeX, automatic reruns through latexmk, and BibTeX. It requires a separate [TeX worker image](Configuration.md#latex-compilation). Existing Lean toolchains stay pinned.
+
+You can build a PDF up to 64 MiB from up to 128 MiB of inputs and 4,096 files. The main `.tex` file can be up to 8 MiB, PDF figures up to 64 MiB each, and other inputs up to 16 MiB each. Each build has two minutes, including time waiting for a worker. For a long document, use `\include{chapters/introduction}` or `\input{sections/results}` to keep source files small. Use chapter roots in separate folders to compile chapters independently, and reduce large figures if the PDF exceeds its limit.
+
+The preview and download show the full compiled PDF. Lemex receives up to 512 KiB of extracted text from the first 200 pages. Source navigation also has a separate size limit, so a large PDF can open even when its source links are unavailable.
 
 Put the root document at the common parent of its inputs and use paths such as `\input{chapters/introduction}`. Parent paths such as `../chapter.tex` and absolute paths are blocked by the isolated compiler. A root in a subfolder can include files below that subfolder.
 

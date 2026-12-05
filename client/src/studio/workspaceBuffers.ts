@@ -356,7 +356,8 @@ export class WorkspaceBuffers {
         readOnly ||
         file.unavailable ||
         path.startsWith('.lake/') ||
-        !!file.preview
+        file.preview === 'pdf' ||
+        file.preview === 'image'
       if (!!file.readOnly !== restricted) {
         buffers.set(path, { ...file, readOnly: restricted })
         changed = true
